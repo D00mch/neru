@@ -2322,29 +2322,36 @@ static BOOL NeruWindowIsOnscreenPerWindowServer(NSInteger windowNumber);
 	[old close];
 }
 
-// A healthy CanJoinAllSpaces window is already on the new Space, so repair only
-// a window AppKit or the WindowServer reports dropped.
+// A repeated show or draw verifies the WindowServer attachment at most once
+// per second. A healthy window needs no AppKit ordering or display work.
+- (BOOL)repairIfOffscreen {
+	CFTimeInterval now = CACurrentMediaTime();
+	if (now - self.lastOnscreenVerifyTime < kNeruOnscreenVerifyInterval ||
+	    self.onscreenProbeFailureStreak >= kNeruOnscreenProbeFailureLimit)
+		return NO;
+
+	self.lastOnscreenVerifyTime = now;
+	if (NeruWindowIsOnscreenPerWindowServer(self.window.windowNumber)) {
+		self.onscreenProbeFailureStreak = 0;
+		return NO;
+	}
+
+	self.onscreenProbeFailureStreak++;
+	self.needsWindowServerReattach = YES;
+	[self reattachToAllSpacesIfVisible];
+	return YES;
+}
+
+// A Space change can reveal a detached window before the periodic check.
 - (void)reassertOverlayOnActiveSpace {
 	if (!self.shouldBeVisible || ![self hasDrawableFrame] || self.windowServerReattachScheduled)
 		return;
 
 	if (self.window.isVisible && self.window.isOnActiveSpace) {
-		// AppKit looks healthy, so double-check server truth, rate-limited.
-		CFTimeInterval now = CACurrentMediaTime();
-		if (now - self.lastOnscreenVerifyTime < kNeruOnscreenVerifyInterval ||
-		    self.onscreenProbeFailureStreak >= kNeruOnscreenProbeFailureLimit)
-			return;
-
-		self.lastOnscreenVerifyTime = now;
-		if (NeruWindowIsOnscreenPerWindowServer(self.window.windowNumber)) {
-			self.onscreenProbeFailureStreak = 0;
-			return;
-		}
-		self.onscreenProbeFailureStreak++;
+		[self repairIfOffscreen];
+		return;
 	}
 
-	// Re-applying cached-identical state never reaches the server. Only a new
-	// window un-pins a window stuck on one Space.
 	self.needsWindowServerReattach = YES;
 	[self reattachToAllSpacesIfVisible];
 }
@@ -2545,21 +2552,11 @@ static void NeruOrderOverlayWindowIfDrawable(OverlayWindowController *controller
 	// cache still looks healthy, making the calls above no-ops. Probe server
 	// truth and repair with the full reattach cycle. A just-ordered window is
 	// not committed server-side yet, so it gets one interval before probing.
-	CFTimeInterval now = CACurrentMediaTime();
 	if (freshlyOrdered) {
-		controller.lastOnscreenVerifyTime = now;
+		controller.lastOnscreenVerifyTime = CACurrentMediaTime();
 		[controller verifyOnscreenAfterFreshOrder];
-	} else if (
-	    now - controller.lastOnscreenVerifyTime >= kNeruOnscreenVerifyInterval &&
-	    controller.onscreenProbeFailureStreak < kNeruOnscreenProbeFailureLimit) {
-		controller.lastOnscreenVerifyTime = now;
-		if (!NeruWindowIsOnscreenPerWindowServer(controller.window.windowNumber)) {
-			controller.onscreenProbeFailureStreak++;
-			controller.needsWindowServerReattach = YES;
-			[controller reattachToAllSpacesIfVisible];
-			return;
-		}
-		controller.onscreenProbeFailureStreak = 0;
+	} else if ([controller repairIfOffscreen]) {
+		return;
 	}
 
 	if (displayNow) {
@@ -2612,7 +2609,7 @@ void NeruDestroyOverlayWindow(OverlayWindow window) {
 
 /// Show overlay window
 /// @param window Overlay window handle
-void NeruShowOverlayWindow(OverlayWindow window) {
+void NeruShowOverlayWindow(OverlayWindow window, bool indicator) {
 	if (!window)
 		return;
 
@@ -2620,6 +2617,13 @@ void NeruShowOverlayWindow(OverlayWindow window) {
 
 	dispatch_async(dispatch_get_main_queue(), ^{
 		@autoreleasepool {
+			// A shown indicator checks its Space attachment periodically. Ordering
+			// and displaying a healthy badge here wakes AppKit even at rest.
+			if (indicator && controller.shouldBeVisible && !controller.needsWindowServerReattach) {
+				if ([controller hasDrawableFrame] && !controller.windowServerReattachScheduled)
+					[controller repairIfOffscreen];
+				return;
+			}
 			controller.shouldBeVisible = YES;
 
 			[controller.window setLevel:kCGMaximumWindowLevel];

@@ -110,7 +110,7 @@ func (o *Overlay) Logger() *zap.Logger {
 // Show displays the mode indicator overlay window.
 func (o *Overlay) Show() {
 	if o.memo.Show(time.Now()) {
-		C.NeruShowOverlayWindow(o.window)
+		C.NeruShowOverlayWindow(o.window, true)
 	}
 }
 

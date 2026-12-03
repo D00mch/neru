@@ -173,7 +173,7 @@ func (o *Overlay) Logger() *zap.Logger { return o.logger }
 
 // Show shows the overlay.
 func (o *Overlay) Show() {
-	C.NeruShowOverlayWindow(o.window)
+	C.NeruShowOverlayWindow(o.window, false)
 }
 
 // Hide hides the overlay.
