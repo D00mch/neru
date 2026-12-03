@@ -249,9 +249,9 @@ type handlerState struct {
 	debounceNotify        chan struct{} // test-only: signaled when a debounce callback completes
 
 	// Indicator polling (shared by all modes)
-	indicatorTicker *time.Ticker
-	indicatorStopCh chan struct{}
-	indicatorDoneCh chan struct{}
+	indicatorCancel  context.CancelFunc
+	indicatorRefresh chan struct{}
+	indicatorDoneCh  chan struct{}
 
 	// systemCursorHidden tracks whether the hide_cursor action is holding the
 	// system cursor hidden. It is also what gates the standalone
@@ -624,6 +624,7 @@ func (h *Handler) UpdateConfig(config *configpkg.Config) {
 	h.config = config
 
 	h.updateComponentConfigs(config)
+	h.refreshIndicators()
 
 	// A declared mode the new configuration no longer declares has no keymap
 	// to settle and no way out but this one, so the session ends here rather

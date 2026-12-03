@@ -156,7 +156,8 @@ void NeruDestroyOverlayWindow(OverlayWindow window);
 
 /// Show overlay window
 /// @param window Overlay window handle
-void NeruShowOverlayWindow(OverlayWindow window);
+/// @param indicator Repeated indicator shows only verify the Space attachment.
+void NeruShowOverlayWindow(OverlayWindow window, bool indicator);
 
 /// Hide overlay window
 /// @param window Overlay window handle

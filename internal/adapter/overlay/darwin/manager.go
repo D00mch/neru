@@ -154,7 +154,7 @@ func (m *Manager) OverlayCapabilities() ports.FeatureCapability {
 
 // Show shows the overlay window.
 func (m *Manager) Show() {
-	C.NeruShowOverlayWindow(m.window)
+	C.NeruShowOverlayWindow(m.window, false)
 }
 
 // Hide hides the overlay window.

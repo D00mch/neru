@@ -337,6 +337,12 @@ void NeruFreeScreens(NeruScreenInfo *screens, int count);
 /// @return Current cursor position
 CGPoint NeruGetCurrentCursorPosition(void);
 
+/// Observe mouse motion without intercepting input. Stop disposes of a
+/// successful watch and its Go callback on the main queue.
+typedef void *NeruCursorMotionWatch;
+NeruCursorMotionWatch NeruWatchCursorMotion(uintptr_t handle);
+void NeruStopWatchingCursorMotion(NeruCursorMotionWatch watch);
+
 /// Report whether the macOS Accessibility Zoom feature is currently zoomed in
 /// @return true when the screen is magnified by Accessibility Zoom
 bool NeruIsScreenZoomed(void);

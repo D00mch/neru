@@ -612,6 +612,14 @@ func TestSimulation_ModeIndicatorDisappearsWhenModeExits(t *testing.T) {
 	if visible, _ := sim.overlay.modeIndicatorVisibility(); visible {
 		t.Fatal("mode indicator was shown again after the mode exited")
 	}
+
+	sim.pressHotkey(scrollHotkey)
+	sim.waitMode(domain.ModeScroll)
+	sim.waitFor("indicator shown again with the cursor still", func() bool {
+		visible, _ := sim.overlay.modeIndicatorVisibility()
+
+		return visible
+	})
 }
 
 // indicatorSettleWindow is one indicator poll interval, the window in which a

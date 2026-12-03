@@ -5,13 +5,17 @@ import (
 	"image"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/y3owk1n/neru/internal/app/services/stickyindicator"
 	"github.com/y3owk1n/neru/internal/domain"
+	"github.com/y3owk1n/neru/internal/ports"
 )
 
 const (
-	indicatorPollInterval = 16 * time.Millisecond
-	indicatorPollTimeout  = 100 * time.Millisecond
+	indicatorPollInterval     = 16 * time.Millisecond
+	indicatorPollTimeout      = 100 * time.Millisecond
+	indicatorFallbackInterval = 250 * time.Millisecond
 )
 
 // startIndicatorPolling starts a goroutine that polls the cursor position and
@@ -19,7 +23,9 @@ const (
 // It is shared by all navigation modes.
 func (h *handlerState) startIndicatorPolling(mode domain.Mode) {
 	// If polling is already active, do not start another goroutine.
-	if h.indicatorTicker != nil || h.indicatorStopCh != nil {
+	if h.indicatorCancel != nil {
+		h.refreshIndicators()
+
 		return
 	}
 
@@ -32,51 +38,95 @@ func (h *handlerState) startIndicatorPolling(mode domain.Mode) {
 	// still be sized for a different monitor.
 	h.resizeIndicators()
 
-	stopCh := make(chan struct{})
-	doneCh := make(chan struct{})
-	ticker := time.NewTicker(indicatorPollInterval)
-	h.indicatorStopCh = stopCh
-	h.indicatorDoneCh = doneCh
+	ctx, cancel := context.WithCancel(h.ctx)
+	h.indicatorCancel = cancel
+	h.indicatorDoneCh = make(chan struct{})
 
-	h.indicatorTicker = ticker
+	watcher, _ := h.system.(ports.CursorMotionWatcher)
+	if watcher != nil {
+		h.indicatorRefresh = make(chan struct{}, 1)
+	}
 
-	go h.outer.runIndicatorPolling(stopCh, doneCh, ticker)
+	go h.outer.runIndicatorPolling(ctx, watcher, h.indicatorRefresh, h.indicatorDoneCh)
 }
 
-// runIndicatorPolling is the polling loop. It exits when stopCh closes.
+// refreshIndicators wakes an event-driven follower for a change that need not
+// move the cursor. Caller holds h.mu. A pending refresh covers every change.
+func (h *handlerState) refreshIndicators() {
+	select {
+	case h.indicatorRefresh <- struct{}{}:
+	default:
+	}
+}
+
 func (h *Handler) runIndicatorPolling(
-	stopCh chan struct{},
-	doneCh chan struct{},
-	ticker *time.Ticker,
+	ctx context.Context,
+	watcher ports.CursorMotionWatcher,
+	refresh chan struct{},
+	done chan struct{},
 ) {
-	defer close(doneCh)
+	defer close(done)
 
-	ctx, cancel := context.WithCancel(h.ctx)
-	defer cancel()
+	if watcher != nil {
+		stop, err := watcher.WatchCursorMotion(ctx, refresh)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 
-	// Cancel the context as soon as stop is signaled so a hung call unblocks.
-	go func() {
-		select {
-		case <-stopCh:
-			cancel()
-		case <-ctx.Done():
+			h.logger.Warn("Cursor motion observation unavailable, using polling", zap.Error(err))
+
+			refresh = nil
+		} else {
+			defer stop()
 		}
-	}()
+	}
+
+	timer := time.NewTimer(indicatorPollInterval)
+	defer timer.Stop()
+
+	var (
+		wake      <-chan struct{}
+		nextFrame time.Time
+	)
 
 	for {
 		select {
-		case <-stopCh:
+		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			// Re-check stopCh before doing any work to shrink the window
-			// where a draw can be dispatched after stop is signaled.
-			select {
-			case <-stopCh:
-				return
-			default:
-			}
+		case <-wake:
+			// Follow the first move immediately. During a burst, wait for
+			// the next frame and leave further notifications buffered.
+			if delay := time.Until(nextFrame); delay > 0 {
+				timer.Reset(delay)
 
-			h.pollIndicatorsOnce(ctx)
+				wake = nil
+
+				continue
+			}
+		case <-timer.C:
+		}
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		select {
+		case <-refresh:
+		default:
+		}
+
+		nextFrame = time.Now().Add(indicatorPollInterval)
+		if drawn := h.pollIndicatorsOnce(ctx); drawn && refresh != nil {
+			wake = refresh
+
+			timer.Reset(indicatorFallbackInterval)
+		} else {
+			// Retry a contended or resize-only frame promptly. This is
+			// also the regular polling cadence on a backend without events.
+			wake = nil
+
+			timer.Reset(time.Until(nextFrame))
 		}
 	}
 }
@@ -106,25 +156,25 @@ type indicatorTickPlan struct {
 // pollIndicatorsOnce runs one tick. It reads the cursor, computes a plan under the
 // lock, then executes it with the lock released. Skipped entirely when the lock
 // is contended.
-func (h *Handler) pollIndicatorsOnce(ctx context.Context) {
+func (h *Handler) pollIndicatorsOnce(ctx context.Context) bool {
 	reqCtx, reqCancel := context.WithTimeout(ctx, indicatorPollTimeout)
 	cursorX, cursorY, err := h.modeIndicatorService.GetCursorPosition(reqCtx)
 
 	reqCancel()
 
 	if err != nil {
-		return
+		return false
 	}
 
 	plan, ok := h.planIndicatorTick(ctx, cursorX, cursorY)
 	if !ok {
-		return
+		return false
 	}
 
 	if plan.resizeIndicators {
 		h.resizeIndicators()
 
-		return
+		return false
 	}
 
 	h.drawIndicators(plan.snap, cursorX, cursorY)
@@ -137,6 +187,8 @@ func (h *Handler) pollIndicatorsOnce(ctx context.Context) {
 	if h.overlayPort != nil {
 		h.overlayPort.Flush()
 	}
+
+	return true
 }
 
 // planIndicatorTick computes what this tick should do. It takes and releases
@@ -250,16 +302,12 @@ func (h *Handler) drawIndicators(snap indicatorSnapshot, cursorX, cursorY int) {
 // stopIndicatorPolling stops the indicator polling goroutine and cleans up
 // both mode indicator and sticky modifiers indicator overlays.
 func (h *handlerState) stopIndicatorPolling() {
-	// Signal stop first.
-	if h.indicatorStopCh != nil {
-		close(h.indicatorStopCh)
-		h.indicatorStopCh = nil
-	}
-	// Wait for polling goroutine to finish to avoid race conditions where
-	// the indicator is drawn after cleanup.
-	if h.indicatorDoneCh != nil {
+	if h.indicatorCancel != nil {
+		h.indicatorCancel()
 		<-h.indicatorDoneCh
+		h.indicatorCancel = nil
 		h.indicatorDoneCh = nil
+		h.indicatorRefresh = nil
 	}
 	// Hide the indicators AFTER the goroutine has fully stopped, so a late
 	// draw dispatched by the last tick cannot put one back on screen.
@@ -271,11 +319,6 @@ func (h *handlerState) stopIndicatorPolling() {
 	// All callers hold h.mu, so handlerState methods are callable directly.
 	if !h.shouldShowCursorFollowingVirtualPointer() {
 		h.hideCursorFollowingVirtualPointer()
-	}
-	// Clean up resources after loop has exited.
-	if h.indicatorTicker != nil {
-		h.indicatorTicker.Stop()
-		h.indicatorTicker = nil
 	}
 }
 

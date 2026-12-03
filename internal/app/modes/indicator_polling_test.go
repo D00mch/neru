@@ -3,7 +3,10 @@ package modes
 import (
 	"context"
 	"image"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -237,4 +240,114 @@ func TestStickyIndicatorAnchor_UsesCursorWhenGridFollowsSelection(t *testing.T) 
 	if got != want {
 		t.Fatalf("stickyIndicatorAnchor() = %v, want %v", got, want)
 	}
+}
+
+type indicatorMotionWatcher struct {
+	*portmocks.MockSystemPort
+
+	wake    chan<- struct{}
+	stopped bool
+	err     error
+}
+
+func (w *indicatorMotionWatcher) WatchCursorMotion(
+	_ context.Context,
+	wake chan<- struct{},
+) (func(), error) {
+	w.wake = wake
+	if w.err != nil {
+		return nil, w.err
+	}
+
+	return func() { w.stopped = true }, nil
+}
+
+func TestIndicatorPolling_CoalescesMotionAndRefreshesWhileStationary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reads atomic.Int32
+
+		port := &portmocks.MockSystemPort{
+			CursorPositionFunc: func(context.Context) (image.Point, error) {
+				reads.Add(1)
+
+				return image.Pt(10, 10), nil
+			},
+		}
+		watcher := &indicatorMotionWatcher{MockSystemPort: port}
+		handler := newIndicatorPollingHandler(port, &portmocks.MockOverlayPort{})
+		handler.ctx = t.Context()
+		handler.system = watcher
+
+		handler.startIndicatorPolling(domain.ModeHints)
+		defer handler.stopIndicatorPolling()
+
+		synctest.Wait()
+
+		check := func(wait time.Duration, want int32) {
+			t.Helper()
+			time.Sleep(wait)
+			synctest.Wait()
+
+			if got := reads.Load(); got != want {
+				t.Fatalf("cursor reads = %d, want %d", got, want)
+			}
+		}
+
+		check(indicatorPollInterval, 1)
+		check(5*indicatorPollInterval, 1)
+
+		watcher.wake <- struct{}{}
+
+		synctest.Wait()
+
+		watcher.wake <- struct{}{}
+
+		handler.refreshIndicators()
+		check(indicatorPollInterval, 3)
+		check(indicatorFallbackInterval, 4)
+		handler.refreshIndicators()
+		synctest.Wait()
+		check(indicatorPollInterval, 5)
+
+		handler.stopIndicatorPolling()
+
+		if !watcher.stopped {
+			t.Fatal("motion watch outlived the indicator session")
+		}
+
+		watcher.wake <- struct{}{}
+
+		check(indicatorFallbackInterval, 5)
+	})
+}
+
+func TestIndicatorPolling_FailedWatchKeepsFrameRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reads atomic.Int32
+
+		port := &portmocks.MockSystemPort{
+			CursorPositionFunc: func(context.Context) (image.Point, error) {
+				reads.Add(1)
+
+				return image.Pt(10, 10), nil
+			},
+		}
+		handler := newIndicatorPollingHandler(port, &portmocks.MockOverlayPort{})
+		handler.ctx = t.Context()
+		handler.system = &indicatorMotionWatcher{
+			MockSystemPort: port,
+			err:            context.DeadlineExceeded,
+		}
+
+		handler.startIndicatorPolling(domain.ModeHints)
+		defer handler.stopIndicatorPolling()
+
+		synctest.Wait()
+		time.Sleep(3*indicatorPollInterval + time.Millisecond)
+		synctest.Wait()
+
+		if got := reads.Load(); got != 3 {
+			t.Fatalf("cursor reads = %d, want 3 at the polling frame rate", got)
+		}
+	})
 }

@@ -35,6 +35,8 @@ func (h *Handler) ClearCurrentSelectionPoint() bool {
 		return false
 	}
 
+	h.refreshIndicators()
+
 	return tracker.ClearSelectionPoint()
 }
 
@@ -105,6 +107,8 @@ func (h *Handler) applyCursorFollowSelection(desired *bool) (bool, bool) {
 	if !ok {
 		return false, false
 	}
+
+	h.refreshIndicators()
 
 	return follower.ApplyCursorFollowSelection(desired)
 }

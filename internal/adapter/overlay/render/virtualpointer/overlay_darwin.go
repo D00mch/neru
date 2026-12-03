@@ -80,7 +80,7 @@ func (o *Overlay) SetConfig(cfg config.VirtualPointerConfig) {
 // Show displays the virtual pointer overlay window.
 func (o *Overlay) Show() {
 	if o.memo.Show(time.Now()) {
-		C.NeruShowOverlayWindow(o.window)
+		C.NeruShowOverlayWindow(o.window, true)
 	}
 }
 

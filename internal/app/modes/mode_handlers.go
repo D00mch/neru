@@ -271,6 +271,8 @@ func (h *handlerState) trackSelection(input func()) {
 	mode := h.CurrModeString()
 	before := tracker.SelectionWrites()
 
+	defer h.refreshIndicators()
+
 	h.selectPublished = false
 
 	input()

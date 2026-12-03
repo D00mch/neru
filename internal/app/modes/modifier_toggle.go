@@ -345,6 +345,7 @@ func (h *handlerState) clearStickyModifiers() {
 // publishStickyModifiers reports the sticky modifiers now held. Caller holds
 // h.mu, which orders the reports as the changes applied.
 func (h *handlerState) publishStickyModifiers(mods action.Modifiers) {
+	h.refreshIndicators()
 	h.events.Publish(event.Event{Name: event.StickyModifiers, Modifiers: mods.Canonical()})
 }
 

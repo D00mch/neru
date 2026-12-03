@@ -243,7 +243,7 @@ func (o *Overlay) HideVirtualPointer() {
 
 // Show displays the grid overlay.
 func (o *Overlay) Show() {
-	C.NeruShowOverlayWindow(o.window)
+	C.NeruShowOverlayWindow(o.window, false)
 }
 
 // Hide hides the grid overlay.

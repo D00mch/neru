@@ -128,7 +128,7 @@ func (o *Overlay) SetVirtualPointerConfig(cfg config.VirtualPointerUI, color str
 
 // Show displays the overlay window.
 func (o *Overlay) Show() {
-	C.NeruShowOverlayWindow(o.window)
+	C.NeruShowOverlayWindow(o.window, false)
 }
 
 // Hide hides the overlay window.
