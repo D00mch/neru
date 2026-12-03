@@ -2497,30 +2497,19 @@ static BOOL NeruWindowIsOnscreenPerWindowServer(NSInteger windowNumber);
 
 #pragma mark - C Interface Implementation
 
-/// Server-truth visibility check. AppKit's cached window state goes stale
-/// when the WindowServer silently drops a Space attachment. Must enumerate via
-/// CGWindowListCopyWindowInfo, because CGWindowListCreateDescriptionFromArray omits
-/// NSWindowSharingNone windows, which overlays are when hidden from capture.
+/// The on-screen ID list includes overlays hidden from screen capture. Asking
+/// only for IDs avoids copying the metadata of every window in the session.
 static BOOL NeruWindowIsOnscreenPerWindowServer(NSInteger windowNumber) {
 	if (windowNumber <= 0)
 		return NO;
 
-	CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
+	CFArrayRef windows = CGWindowListCreate(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
 	if (!windows)
 		return YES;  // enumeration failure is not evidence of detachment
 
-	BOOL onscreen = NO;
-	CFIndex count = CFArrayGetCount(windows);
-	for (CFIndex i = 0; i < count; i++) {
-		NSDictionary *info = (__bridge NSDictionary *)CFArrayGetValueAtIndex(windows, i);
-		NSNumber *number = info[(__bridge NSString *)kCGWindowNumber];
-		if (number.integerValue == windowNumber) {
-			onscreen = [info[(__bridge NSString *)kCGWindowIsOnscreen] boolValue];
-			break;
-		}
-	}
+	BOOL onscreen =
+	    CFArrayContainsValue(windows, CFRangeMake(0, CFArrayGetCount(windows)), (const void *)(uintptr_t)windowNumber);
 	CFRelease(windows);
-
 	return onscreen;
 }
 
