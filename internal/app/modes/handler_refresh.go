@@ -253,6 +253,8 @@ func (h *Handler) RefreshActiveModeForThemeChange() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	h.refreshIndicators()
+
 	refresher, ok := activeModeEffect[themeRefresher](&h.handlerState, extensionThemeRefresh)
 	if !ok {
 		return false
@@ -293,6 +295,8 @@ func (h *Handler) RefreshActiveModeForScreenChange(ctx context.Context) bool {
 	if h.appState.CurrentMode() == domain.ModeIdle {
 		return false
 	}
+
+	h.refreshIndicators()
 
 	refresher, ok := activeModeEffect[screenRefresher](&h.handlerState, extensionScreenRefresh)
 	if !ok {

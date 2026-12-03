@@ -183,6 +183,16 @@ type RelativeCursorMover interface {
 	MoveCursorBy(ctx context.Context, delta image.Point) (handled bool, err error)
 }
 
+// CursorMotionWatcher is an optional SystemPort extension for indicators. Each
+// watch signals physical and posted moves and drags. A silent warp can still
+// require a position check. The caller supplies a buffered channel, never
+// closes it, and calls stop once. Neither notification nor stop may wait for
+// the mode handler or main queue. Cancellation interrupts setup. A failed
+// watch falls back to polling.
+type CursorMotionWatcher interface {
+	WatchCursorMotion(ctx context.Context, wake chan<- struct{}) (stop func(), err error)
+}
+
 // CursorSettler is an optional SystemPort extension for platforms that
 // animate cursor movement asynchronously. SettleCursor finishes any in-flight
 // animation immediately, stopping it and placing the cursor at the endpoint

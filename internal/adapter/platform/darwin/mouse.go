@@ -8,7 +8,9 @@ package darwin
 import "C"
 
 import (
+	"context"
 	"image"
+	"runtime/cgo"
 
 	"github.com/y3owk1n/neru/internal/adapter/platform/mousestate"
 	"github.com/y3owk1n/neru/internal/derrors"
@@ -153,6 +155,61 @@ func MoveMouseRelativeSmooth(delta image.Point) bool {
 	)
 
 	return true
+}
+
+type cursorMotionWatch struct {
+	wake  chan<- struct{}
+	ready chan bool
+}
+
+// WatchCursorMotion observes events delivered to Neru and to other apps. A
+// canceled activation can leave immediately even when the main queue is busy.
+func (s *SystemAdapter) WatchCursorMotion(
+	ctx context.Context,
+	wake chan<- struct{},
+) (func(), error) {
+	signals := cursorMotionWatch{wake: wake, ready: make(chan bool, 1)}
+	handle := cgo.NewHandle(signals)
+	watch := C.NeruWatchCursorMotion(C.uintptr_t(handle))
+	stop := func() { C.NeruStopWatchingCursorMotion(watch) }
+
+	select {
+	case <-ctx.Done():
+		stop()
+
+		return nil, ctx.Err()
+	case ready := <-signals.ready:
+		if !ready {
+			stop()
+
+			return nil, derrors.New(derrors.CodeActionFailed, "could not observe cursor motion")
+		}
+
+		return stop, nil
+	}
+}
+
+func motionWatch(handle C.uintptr_t) cursorMotionWatch {
+	// WatchCursorMotion creates the handle and the removal block releases it.
+	return cgo.Handle(handle).Value().(cursorMotionWatch) //nolint:forcetypeassert
+}
+
+//export cursorMotionWatchReady
+func cursorMotionWatchReady(handle C.uintptr_t, ready C.bool) {
+	motionWatch(handle).ready <- bool(ready)
+}
+
+//export handleCursorMotion
+func handleCursorMotion(handle C.uintptr_t) {
+	select {
+	case motionWatch(handle).wake <- struct{}{}:
+	default:
+	}
+}
+
+//export releaseCursorMotionWatch
+func releaseCursorMotionWatch(handle C.uintptr_t) {
+	cgo.Handle(handle).Delete()
 }
 
 // CursorPosition returns the current cursor position.

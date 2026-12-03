@@ -58,6 +58,7 @@ func (h *handlerState) showSystemCursor() {
 	h.systemCursorHidden = false
 	h.hideCursorFollowingVirtualPointer()
 	h.stopCursorOverlayPollingIfIdle()
+	h.refreshIndicators()
 }
 
 func (h *handlerState) shouldShowCursorFollowingVirtualPointer() bool {

@@ -370,6 +370,13 @@ example to exclude the overlay from a screenshot tool or tiling rule. Grid
 cell sizes and `recursive_grid.min_size_width` and `min_size_height` are in
 apparent units, so a grid looks the same size on a scaled display.
 
+On macOS local and global AppKit event monitors follow cursor moves and drags
+while an indicator is active. Motion and indicator changes coalesce into 16 ms
+frames. A 250 ms position check catches silent cursor warps, and a visible
+badge checks its window ID against the WindowServer’s on-screen list once a
+second to recover from a lost Space attachment. If the monitors are unavailable,
+the follower polls at the normal frame rate.
+
 ## Mode coverage
 
 Mode logic is shared. Only these rows differ, by rendering or element discovery.

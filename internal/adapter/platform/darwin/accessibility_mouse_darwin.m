@@ -13,6 +13,49 @@
 #import <os/lock.h>
 #include <sys/time.h>
 
+extern void handleCursorMotion(uintptr_t handle);
+extern void cursorMotionWatchReady(uintptr_t handle, bool ready);
+extern void releaseCursorMotionWatch(uintptr_t handle);
+
+NeruCursorMotionWatch NeruWatchCursorMotion(uintptr_t handle) {
+	__block id globalMonitor = nil;
+	__block id localMonitor = nil;
+	__block BOOL active = YES;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged |
+		                   NSEventMaskOtherMouseDragged;
+		globalMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask
+		                                                       handler:^(NSEvent *event) {
+			                                                       (void)event;
+			                                                       if (active)
+				                                                       handleCursorMotion(handle);
+		                                                       }];
+		localMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+		                                                     handler:^NSEvent *(NSEvent *event) {
+			                                                     if (active)
+				                                                     handleCursorMotion(handle);
+			                                                     return event;
+		                                                     }];
+		cursorMotionWatchReady(handle, globalMonitor != nil && localMonitor != nil);
+	});
+
+	// Both monitors deliver on the main thread. Queue removal after installation
+	// even when the session is canceled before the main queue runs either block.
+	dispatch_block_t remove = ^{
+		active = NO;
+		if (globalMonitor)
+			[NSEvent removeMonitor:globalMonitor];
+		if (localMonitor)
+			[NSEvent removeMonitor:localMonitor];
+		releaseCursorMotionWatch(handle);
+	};
+	return (__bridge_retained void *)remove;
+}
+
+void NeruStopWatchingCursorMotion(NeruCursorMotionWatch watch) {
+	dispatch_async(dispatch_get_main_queue(), (__bridge_transfer dispatch_block_t)watch);
+}
+
 #pragma mark - Mouse Functions
 
 /// Lock making "pan the zoom viewport, then post the event" indivisible.
